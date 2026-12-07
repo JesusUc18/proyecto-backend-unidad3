@@ -358,3 +358,19 @@ pinte. Por eso se usan las dos técnicas juntas.
 
 Nota: si el navegador tenía abierta la versión anterior, hay que recargar sin caché
 (<kbd>Ctrl</kbd>+<kbd>F5</kbd>) para que cargue el `app.js` corregido.
+
+### TODO 5 — Pruebas propias
+
+Se reemplazaron los tres casos omitidos de `tests/test_student.py` por pruebas
+ejecutables. Cada una revisa una condición que las pruebas visibles no cubren y crea sus
+propios datos con la mutación, en lugar de depender solo de los datos semilla.
+
+| Prueba | Tipo | Condición adicional que comprueba |
+|---|---|---|
+| `test_single_day_period_counts_movement_on_from_date_and_ignores_later_ones` | Financiera | Período de un solo día (`fromDate == toDate`). Un egreso de 1500.00 creado en ese día pertenece al día; un ingreso posterior a `toDate` no participa. El saldo inicial (1450.00) incluye los activos anteriores y el cierre queda en números rojos (−50.00). |
+| `test_company_a_cannot_create_movements_in_company_b_account` | Seguridad | Una **mutación** de la Empresa A hacia `account-b-private` (las visibles solo cubren la consulta) recibe `Cuenta no disponible` sin revelar nombre, empresa ni saldos, no agrega filas y el saldo de la Empresa B sigue en 7500.00. |
+| `test_idempotency_normalizes_amount_and_scopes_keys_per_company` | Idempotencia | `"25"` y `"25.00"` con la misma llave devuelven el mismo `id`; los mismos datos con otra llave crean otro movimiento; la Empresa B puede usar la misma llave en su propia cuenta (alcance por empresa). |
+
+**Evidencia.** `pytest` → `15 passed`, sin pruebas omitidas. Además, ejecuté
+`tests/test_student.py` contra el código **original** del proyecto base y las tres
+pruebas fallan. Eso confirma que detectan los defectos y no pasan por casualidad.
