@@ -1,1 +1,127 @@
 # proyecto-backend-unidad3
+
+Examen práctico de la Unidad III: auditoría y corrección de un dashboard financiero
+(FastAPI + Strawberry GraphQL + dashboard en JavaScript).
+
+> Este README se completa por etapas. Las secciones de ejecución, decisiones por TODO,
+> resultados, decisión arquitectónica y uso de IA se agregan al terminar cada TODO.
+
+---
+
+## TODO 0 — Diagnóstico inicial
+
+Registrado **antes de modificar el código**. El proyecto se copió sin cambios desde el
+proyecto base.
+
+### Estado inicial de las pruebas
+
+```
+pytest
+8 failed, 4 passed, 3 skipped
+```
+
+| Resultado | Pruebas |
+|---|---|
+| Pasan (4) | `test_health_endpoint`, `test_query_requires_a_valid_token`, `test_consulta_cannot_create_transactions`, `test_company_owner_can_read_its_account` |
+| Fallan (8) | `test_foreign_account_is_not_visible`, `test_inactive_account_is_not_available`, `test_series_preserves_financial_invariants`, `test_partial_period_uses_prior_active_transactions`, `test_cash_account_can_close_negative`, `test_savings_account_returns_zero_days`, `test_repeating_the_same_key_returns_the_same_transaction`, `test_reusing_a_key_with_different_data_is_rejected` |
+| Omitidas (3) | Las tres de `tests/test_student.py` (TODO 5) |
+
+Además de pytest, reproduje los síntomas enviando consultas GraphQL con `TestClient`
+y la sesión `admin-empresa-a` (mismos datos de `app/store.py`).
+
+### Síntoma 1 — El saldo y los días de la serie son incorrectos
+
+**Reproducción.** Banco, del 2026-11-01 al 2026-11-07:
+
+| Dato | Obtenido | Esperado |
+|---|---|---|
+| `openingBalance` | 1000.00 | 1200.00 |
+| `closingBalance` | 11249.00 | 1450.00 |
+| Puntos en la serie | 4 (01, 02, 03, 04) | 7 (del 01 al 07) |
+| Ingreso del día 03 | 9999.00 | 0.00 |
+
+- Banco del 04 al 05: `openingBalance` = 1000.00 (esperado 1400.00) y solo aparece el día 04.
+- Ahorro del 01 al 07: `points` llega vacío (esperado: 7 días en 0.00).
+
+**Hipótesis.** En `build_financial_series` (`app/services.py`) hay tres errores:
+
+1. El saldo inicial es solo el saldo base de la cuenta. Ignora los movimientos activos
+   anteriores a `fromDate` (los 200.00 del 31 de octubre; y en el período del 04, también
+   los de los días 01 y 02).
+2. No filtra `is_active`, por eso entra el movimiento inactivo de 9,999.00.
+3. Solo recorre las fechas que tienen movimientos (`sorted(by_day)`), así que los días sin
+   movimientos desaparecen de la serie.
+
+**Evidencia.** Los 1200 esperados son 1000 + 200 del movimiento anterior. La diferencia de
+cierre (11249 − 1450 = 9799) es 9999 del inactivo − 200 del anterior. Los días que faltan
+son exactamente los que no tienen movimientos.
+
+### Síntoma 2 — Una sesión puede consultar una cuenta de otra empresa
+
+**Reproducción.**
+
+- `admin-empresa-a` consulta `account-b-private` y recibe su nombre (`Cuenta privada B`),
+  saldo inicial 5000.00 y cierre 7500.00.
+- `admin-empresa-a` consulta `account-a-closed` (inactiva) y recibe `Cuenta cerrada`
+  con 300.00.
+- `admin-empresa-a` **crea** un movimiento en `account-b-private` y la mutación responde
+  con éxito (`tx-100`). El problema afecta también a las escrituras.
+
+**Hipótesis.** `get_account_for_session` (`app/services.py`) solo comprueba el permiso
+`accounts.read` y que la cuenta exista. No compara `account.company_id` con
+`session.company_id` ni revisa `account.is_active`. Como la consulta y la mutación usan
+la misma función, las dos quedan expuestas.
+
+**Evidencia.** Las respuestas anteriores y las pruebas
+`test_foreign_account_is_not_visible` y `test_inactive_account_is_not_available`, que
+fallan porque `data` no es `None`.
+
+### Síntoma 3 — Repetir una operación con la misma llave crea dos movimientos
+
+**Reproducción.** Envié dos veces la misma mutación (Banco, 2026-11-07, INCOME, 10.00,
+llave `repro-key`):
+
+- primer envío → `tx-100`;
+- segundo envío → `tx-101`;
+- filas en el almacén con esa llave: **2**.
+
+Con la misma llave y otro importe (25.00 y luego 26.00), el segundo envío también se
+acepta en lugar de rechazarse.
+
+**Hipótesis.** `Store.create_transaction` (`app/store.py`) recibe `idempotency_key`
+pero nunca la consulta: siempre genera un identificador nuevo e inserta la fila.
+
+**Evidencia.** Identificadores distintos para la misma llave, el conteo de filas y las
+pruebas `test_repeating_the_same_key_returns_the_same_transaction` y
+`test_reusing_a_key_with_different_data_is_rejected`.
+
+### Síntoma 4 — Una petición lenta reemplaza el resultado de una más reciente
+
+**Reproducción en el navegador** (`uvicorn app.main:app --reload`, sesión de Ana):
+
+1. Período del 01 al 07 de noviembre, retraso de 1.2 s, **Actualizar**.
+2. Antes de que termine, cambiar el período al 04–07 con **Sin retraso** y pulsar **Actualizar**.
+3. Resultado: la gráfica muestra el período 04–07 y, al llegar la respuesta lenta,
+   vuelve al 01–07 aunque esa ya no es la última petición.
+
+**Hipótesis.** En `loadSeries` (`dashboard/app.js`) cada respuesta se pinta en cuanto
+llega con `renderSeries(...)`. No se cancela la petición anterior ni se comprueba que la
+respuesta corresponda a la petición más reciente. Por eso gana la que llega al final, no
+la que se pidió al final.
+
+**Evidencia.** La lectura del código (no hay `AbortController` ni identificador de
+petición) y la observación en el navegador. Este TODO no tiene prueba automatizada.
+
+### Orden de trabajo
+
+1. **TODO 1 — Aislamiento entre empresas.** Es un problema de seguridad: expone datos de
+   otra empresa y permite escribir en ellos. Además, la serie (TODO 2) depende de obtener
+   primero una cuenta válida.
+2. **TODO 2 — Serie financiera.** Tiene el mayor peso en la evaluación y cuatro pruebas
+   visibles que la cubren.
+3. **TODO 3 — Idempotencia.** Está aislado en `Store.create_transaction` y tiene dos
+   pruebas visibles.
+4. **TODO 4 — Respuestas fuera de orden.** Solo afecta al cliente y se verifica en el
+   navegador.
+5. **TODO 5 — Pruebas propias**, cuando el comportamiento ya esté corregido.
+6. **TODO 6 — README completo** y decisión arquitectónica.
