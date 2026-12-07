@@ -3,12 +3,130 @@
 Examen práctico de la Unidad III: auditoría y corrección de un dashboard financiero
 (FastAPI + Strawberry GraphQL + dashboard en JavaScript).
 
-> Este README se completa por etapas. Las secciones de ejecución, decisiones por TODO,
-> resultados, decisión arquitectónica y uso de IA se agregan al terminar cada TODO.
+## Contenido
+
+1. [Ejecución](#1-ejecución)
+2. [Diagnóstico inicial (TODO 0)](#2-diagnóstico-inicial-todo-0)
+3. [Diagnóstico y decisiones por TODO](#3-diagnóstico-y-decisiones-por-todo)
+4. [Resultados](#4-resultados)
+5. [Decisión arquitectónica](#5-decisión-arquitectónica)
+6. [Uso responsable de IA](#6-uso-responsable-de-ia)
 
 ---
 
-## TODO 0 — Diagnóstico inicial
+## 1. Ejecución
+
+### Requisitos previos
+
+- **Python 3.10 o superior.** El proyecto se desarrolló y probó con **Python 3.13.14**.
+- **Git.**
+- Un navegador moderno (para el dashboard).
+
+No se necesita base de datos, Docker ni **variables de ambiente**: los datos viven en
+memoria (`app/store.py`) y no se agregó ninguna configuración adicional.
+
+### Clonar el repositorio
+
+```bash
+git clone https://github.com/JesusUc18/proyecto-backend-unidad3.git
+cd proyecto-backend-unidad3
+```
+
+Todos los comandos siguientes se ejecutan desde esta carpeta, que contiene `app/`,
+`dashboard/`, `tests/` y `requirements.txt`.
+
+### Crear y activar el ambiente virtual
+
+Linux / macOS:
+
+```bash
+python3 -m venv .venv
+source .venv/bin/activate
+```
+
+Windows (PowerShell):
+
+```powershell
+python -m venv .venv
+.venv\Scripts\Activate.ps1
+```
+
+Si PowerShell bloquea el script de activación, ejecuta primero
+`Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass` (solo afecta a esa ventana).
+
+Windows (Git Bash):
+
+```bash
+python -m venv .venv
+source .venv/Scripts/activate
+```
+
+### Instalar las dependencias
+
+```bash
+python -m pip install -r requirements.txt
+```
+
+### Ejecutar las pruebas
+
+```bash
+pytest
+```
+
+Resultado esperado al terminar el examen:
+
+```
+15 passed
+```
+
+12 pruebas visibles (`tests/test_visible.py`) + 3 pruebas propias
+(`tests/test_student.py`), sin fallidas ni omitidas. Puede aparecer un aviso de
+deprecación de Starlette/HTTPX (`StarletteDeprecationWarning`); no es una falla.
+
+### Iniciar la aplicación
+
+```bash
+uvicorn app.main:app --reload
+```
+
+Abre **http://127.0.0.1:8000** en el navegador.
+
+- Si el puerto 8000 está ocupado: `uvicorn app.main:app --reload --port 8001` y abre
+  http://127.0.0.1:8001.
+- **GraphiQL** está en http://127.0.0.1:8000/graphql. Los ejemplos están en
+  `operaciones.graphql`. Para autorizar una consulta, en el panel **Headers** agrega:
+
+  ```json
+  { "Authorization": "Bearer admin-empresa-a" }
+  ```
+
+### Sesiones de demostración
+
+Son tokens ficticios definidos en `app/store.py` solo para el examen; no son
+credenciales reales. El dashboard permite cambiar entre ellas con el selector
+**Sesión de prueba**.
+
+| Token | Usuario | Empresa | Permisos |
+|---|---|---|---|
+| `admin-empresa-a` | Ana | A | `accounts.read`, `transactions.read`, `transactions.write` |
+| `consulta-empresa-a` | Carlos | A | `accounts.read`, `transactions.read` |
+| `admin-empresa-b` | Beatriz | B | los tres permisos |
+| `sin-lectura-empresa-a` | Samuel | A | ninguno (token válido sin permisos financieros) |
+
+### Notas para reproducir la entrega
+
+- Los datos viven en memoria. `pytest` los reinicia antes de cada prueba, pero el servidor
+  conserva los movimientos creados (por ejemplo, con **Ejecutar doble envío**) hasta que
+  se detiene y se vuelve a iniciar. Para ver los saldos originales, reinicia `uvicorn`.
+- Si el navegador ya tenía abierto el dashboard de una versión anterior, recarga sin caché
+  (<kbd>Ctrl</kbd>+<kbd>F5</kbd>) para que cargue el `dashboard/app.js` corregido.
+- **Reproducir el TODO 4** (sesión de Ana): período 01–07 con retraso de 1.2 segundos →
+  **Actualizar**; de inmediato período 04–07 con **Sin retraso** → **Actualizar**. La
+  gráfica debe quedarse en 04–07 (saldo inicial $1,400.00).
+
+---
+
+## 2. Diagnóstico inicial (TODO 0)
 
 Registrado **antes de modificar el código**. El proyecto se copió sin cambios desde el
 proyecto base.
@@ -128,7 +246,7 @@ petición) y la observación en el navegador. Este TODO no tiene prueba automati
 
 ---
 
-## Diagnóstico y decisiones
+## 3. Diagnóstico y decisiones por TODO
 
 ### TODO 1 — Aislamiento entre empresas
 
@@ -374,3 +492,185 @@ propios datos con la mutación, en lugar de depender solo de los datos semilla.
 **Evidencia.** `pytest` → `15 passed`, sin pruebas omitidas. Además, ejecuté
 `tests/test_student.py` contra el código **original** del proyecto base y las tres
 pruebas fallan. Eso confirma que detectan los defectos y no pasan por casualidad.
+
+### TODO 6 — README y decisión arquitectónica
+
+Este documento. La decisión arquitectónica está en la
+[sección 5](#5-decisión-arquitectónica).
+
+---
+
+## 4. Resultados
+
+### Resumen de pytest
+
+| Momento | Resultado |
+|---|---|
+| Inicio (proyecto base sin cambios) | `8 failed, 4 passed, 3 skipped` |
+| Después del TODO 1 | `6 failed, 6 passed, 3 skipped` |
+| Después del TODO 2 | `2 failed, 10 passed, 3 skipped` |
+| Después del TODO 3 | `12 passed, 3 skipped` |
+| **Final (TODO 5)** | **`15 passed`** — 0 fallidas, 0 omitidas |
+
+### Banco, del 1 al 7 de noviembre de 2026
+
+- **Saldo inicial: 1200.00** = 1000.00 (saldo base) + 200.00 (ingreso activo del 31 de
+  octubre, anterior al período).
+- **Saldo final: 1450.00** = 1200.00 + 300.00 − 100.00 + 50.00.
+
+| Fecha | Ingresos | Egresos | Net | Saldo |
+|---|---:|---:|---:|---:|
+| 2026-11-01 | 300.00 | 0.00 | 300.00 | 1500.00 |
+| 2026-11-02 | 0.00 | 100.00 | −100.00 | 1400.00 |
+| 2026-11-03 | 0.00 | 0.00 | 0.00 | 1400.00 |
+| 2026-11-04 | 50.00 | 0.00 | 50.00 | 1450.00 |
+| 2026-11-05 | 0.00 | 0.00 | 0.00 | 1450.00 |
+| 2026-11-06 | 0.00 | 0.00 | 0.00 | 1450.00 |
+| 2026-11-07 | 0.00 | 0.00 | 0.00 | 1450.00 |
+
+### Un día sin movimientos
+
+El **2026-11-03** es el caso más ilustrativo. Ese día existe un ingreso de 9,999.00,
+pero está **inactivo**, así que no participa. El día aparece en la serie porque está
+dentro del período, con ingresos y egresos en `0.00` y `net = 0.00`. Su saldo repite el
+del día anterior (1400.00): el saldo acumulado no cambia, pero el día no desaparece. Lo
+mismo ocurre del 5 al 7 de noviembre, que se quedan en 1450.00.
+
+### Identificadores al repetir una llave
+
+| Envío | Llave | Datos | `id` obtenido |
+|---|---|---|---|
+| 1 (GraphQL) | `k1` | Banco, 2026-11-07, INCOME, 25.00 | `tx-100` |
+| 2 (GraphQL) | `k1` | mismos datos | `tx-100` (no se crea otra fila) |
+| 3 (GraphQL) | `k1` | importe `"25"` | `tx-100` |
+| 4 (GraphQL) | `k1` | importe 26.00 | error: `La llave de idempotencia ya se utilizó con otros datos` |
+| Dashboard | UUID aleatorio | Banco, INCOME, 10.00 | `firstId: tx-101`, `secondId: tx-101`, `sameId: true` |
+
+Los números exactos (`tx-100`, `tx-101`, …) dependen de cuántos movimientos se hayan
+creado desde que inició el servidor; lo que se mantiene es que **ambos envíos devuelven
+el mismo identificador**.
+
+---
+
+## 5. Decisión arquitectónica
+
+> La empresa quiere avisar al navegador cuando una cuenta entre en números rojos, aunque
+> el cálculo se realice en segundo plano. ¿Polling, SSE, WebSocket, una cola,
+> publicación/suscripción o una combinación?
+
+**Decisión: una combinación.** Internamente, una **cola** durable para el cálculo en
+segundo plano y **publicación/suscripción** para difundir la alerta. Hacia el navegador,
+**SSE (Server-Sent Events)**, con una consulta inicial como respaldo.
+
+### Flujo propuesto, del movimiento al navegador
+
+1. **Movimiento.** `createTransaction` guarda el movimiento y, **en la misma transacción
+   de base de datos**, un evento `TransactionCreated` en una tabla *outbox* (con
+   `event_id`, `account_id`, `company_id`). Así el evento no se pierde si el proceso se
+   cae justo después de guardar.
+2. **Cola.** Un *relay* lee la outbox y publica el evento en una cola durable (por
+   ejemplo, RabbitMQ, Redis Streams o SQS).
+3. **Cálculo en segundo plano.** Un *worker* consume el evento, recalcula el saldo de la
+   cuenta con `Decimal` y detecta la **transición**: el saldo anterior era ≥ 0 y el nuevo
+   es < 0. Solo en ese caso genera un evento `AccountWentNegative`. No se avisa en cada
+   movimiento mientras la cuenta siga en rojo.
+4. **Publicación/suscripción.** `AccountWentNegative` se publica en un tema (*topic*). Lo
+   pueden consumir varios suscriptores independientes: el servicio de notificaciones del
+   navegador, uno de correo, auditoría, etc.
+5. **Servicio de notificaciones.** Guarda la alerta en una tabla `notifications` y la
+   envía por **SSE** a las conexiones abiertas de esa empresa. Usa la misma regla del
+   TODO 1: la empresa sale de la sesión y se requiere `accounts.read`.
+6. **Navegador.** El dashboard abre un `EventSource` (por ejemplo, `/events`) y muestra
+   la alerta.
+
+**¿Por qué SSE y no WebSocket ni polling?** El aviso va en un solo sentido (servidor →
+navegador). SSE funciona sobre HTTP normal, pasa por proxies sin configuración especial,
+se reconecta solo y envía `Last-Event-ID` al reconectar. WebSocket da comunicación
+bidireccional que aquí no se necesita y agrega complejidad. El polling generaría
+peticiones constantes casi siempre vacías y el aviso llegaría con retraso. Se conserva una
+consulta GraphQL de alertas pendientes para cuando se carga la página.
+
+### Comunicación interna vs. transporte al navegador
+
+- **Comunicación interna (cola y pub/sub):** es entre servicios del backend. Su objetivo
+  es la confiabilidad: mensajes durables, confirmación (*ack*), reintentos y desacoplar
+  quién produce de quién consume. El navegador nunca habla con la cola.
+- **Transporte al navegador (SSE):** es la última milla hacia un cliente que puede estar o
+  no conectado. Solo entrega la notificación ya calculada, filtrada por empresa y
+  permisos. Es efímero: si se corta, la fuente de verdad sigue en la base de datos.
+
+### ¿Qué ocurre si el consumidor está desconectado?
+
+- **Si el worker está caído:** los eventos se quedan en la cola durable hasta que vuelva.
+  Como el *ack* se hace solo después de procesar, un mensaje que falla se reintenta, y
+  tras varios intentos pasa a una cola de mensajes fallidos (*dead-letter*) para
+  revisarlo.
+- **Si el navegador está desconectado:** la alerta ya está guardada en `notifications`.
+  Al reconectar, `EventSource` envía `Last-Event-ID` y el servidor reenvía lo pendiente
+  después de ese id. Si la pestaña estaba cerrada, al abrir el dashboard la consulta
+  inicial trae las alertas no leídas. No se pierde nada por no estar conectado.
+
+### Cómo evitar repetir el efecto de un evento duplicado
+
+Las colas suelen entregar **al menos una vez**, así que un evento puede llegar dos veces.
+
+- **Inbox / idempotencia del consumidor.** Cada evento tiene un `event_id` único. El
+  worker registra los ids procesados en una tabla `processed_events` con restricción
+  `UNIQUE`, **en la misma transacción** que su efecto. Si el id ya existe, descarta el
+  evento sin repetir el efecto. Es la misma idea de la llave de idempotencia del TODO 3.
+- **Id determinista de la alerta.** La notificación se identifica por, por ejemplo,
+  `account_id + id del movimiento que causó la transición`. Insertarla dos veces choca con
+  la restricción única y no crea una segunda alerta.
+- **Detección por transición.** Solo se notifica al pasar de ≥ 0 a < 0, no cada vez que
+  se recalcula un saldo negativo.
+- **En el navegador.** Cada mensaje SSE lleva `id:`. El cliente ignora ids que ya mostró,
+  por si el reenvío tras reconectar se cruza con un mensaje ya recibido.
+
+---
+
+## 6. Uso responsable de IA
+
+**En qué tareas utilicé IA.** Usé un asistente de IA de programación (Claude Code) para:
+
+- leer el proyecto base y relacionar cada síntoma con su causa en el código;
+- reproducir los síntomas con consultas GraphQL y scripts auxiliares (fuera del
+  repositorio);
+- proponer e implementar las correcciones de los TODO 1 a 4 y las pruebas del TODO 5;
+- verificar el TODO 4 en el navegador;
+- redactar este README.
+
+Revisé cada cambio antes de aceptarlo y comprobé los resultados yo mismo en pytest, en
+GraphiQL y en el dashboard.
+
+**Qué respuesta o código hubo que corregir.**
+
+- **Diagnóstico del síntoma 4.** El primer borrador del diagnóstico describía la
+  reproducción en el navegador a partir de las instrucciones y de leer el código, sin
+  haberla ejecutado. Lo reproduje yo en el navegador antes de aceptarlo.
+- **Verificación engañosa del TODO 4.** La primera prueba después de corregir `app.js`
+  mostró que el problema seguía. La causa era que el navegador tenía en caché el `app.js`
+  anterior. Se detectó comprobando que la función nueva no existía en la página. Después
+  de recargar sin caché, la corrección se comportó como se esperaba. Por eso el README
+  indica recargar con <kbd>Ctrl</kbd>+<kbd>F5</kbd>.
+- **Caso no cubierto por la primera idea del TODO 4.** Proteger solo `loadSeries` dejaba
+  un hueco: al cambiar de sesión mientras había una serie lenta en curso, la respuesta de
+  Ana podía pintarse en la sesión de Samuel. Se agregó `cancelPendingSeries()` también en
+  `loadAccounts`, y se comprobó en el navegador.
+- **Pruebas propias que podían pasar por casualidad.** No basta con que una prueba nueva
+  pase: la ejecuté contra el código original para confirmar que fallaba ahí. Si hubiera
+  pasado también con el código defectuoso, no habría servido como evidencia.
+
+**Cómo comprobé que la solución respeta las invariantes.**
+
+- Las 12 pruebas visibles pasan **sin modificar** `tests/test_visible.py`.
+- Probé la serie con **datos distintos a los visibles** (un período de un día, un período
+  que cruza de año, varios movimientos el mismo día, un movimiento inactivo y uno
+  posterior a `toDate`). En cada caso revisé que cada día aparezca una vez,
+  `net = ingresos − egresos`, que el saldo acumule el `net`, que el último punto coincida
+  con el cierre y que todo sea `Decimal`.
+- Probé la idempotencia con **50 hilos simultáneos** usando la misma llave: un solo `id` y
+  una sola fila.
+- Ejecuté mis pruebas propias contra el **código original** para confirmar que fallan ahí
+  y pasan con la corrección.
+- Verifiqué el TODO 4 en el navegador con tres escenarios: el caso del examen, el caso
+  inverso (la petición más reciente es la lenta) y el cambio de sesión.
