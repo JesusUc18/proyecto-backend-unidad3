@@ -125,3 +125,58 @@ petición) y la observación en el navegador. Este TODO no tiene prueba automati
    navegador.
 5. **TODO 5 — Pruebas propias**, cuando el comportamiento ya esté corregido.
 6. **TODO 6 — README completo** y decisión arquitectónica.
+
+---
+
+## Diagnóstico y decisiones
+
+### TODO 1 — Aislamiento entre empresas
+
+**Síntoma y causa.** `admin-empresa-a` podía consultar la cuenta privada de la Empresa B
+(nombre, saldo y movimientos), consultar la cuenta cerrada e incluso crear movimientos en
+la cuenta de B. La causa estaba en `get_account_for_session` (`app/services.py`): solo
+comprobaba el permiso `accounts.read` y que la cuenta existiera. No comparaba la empresa
+de la cuenta con la de la sesión ni revisaba si la cuenta estaba activa.
+
+**Solución.** En `get_account_for_session`, después de `require_permission(session,
+"accounts.read")`, se rechaza con el mismo `ValidationError("Cuenta no disponible")`
+cuando ocurre cualquiera de estos casos:
+
+- la cuenta no existe;
+- `account.is_active` es `False`;
+- `account.company_id` es distinto de `session.company_id`.
+
+La empresa siempre se toma de la sesión, nunca de un dato enviado por el cliente. La
+consulta `accountFinancialSeries` y la mutación `createTransaction` usan esta misma
+función, así que la regla protege lecturas y escrituras desde un solo lugar.
+
+**Alternativas descartadas.**
+
+- *Mensajes distintos por caso* (por ejemplo, "La cuenta pertenece a otra empresa"):
+  revelarían que la cuenta existe y permitirían adivinar identificadores válidos de
+  otras empresas. Con un solo mensaje, una cuenta ajena es indistinguible de una que no
+  existe.
+- *Filtrar por empresa dentro de cada resolver de `schema.py`*: duplicaría la regla y
+  sería fácil olvidarla en una operación nueva. Centralizarla en el servicio garantiza
+  que todas las operaciones la apliquen.
+- *Revisar la empresa antes del permiso*: con el orden elegido, una sesión sin
+  `accounts.read` recibe `Permiso insuficiente` sin que se consulte la cuenta, así que
+  ni siquiera puede usar las respuestas para probar qué cuentas existen.
+
+**Evidencia.**
+
+- `test_foreign_account_is_not_visible` y `test_inactive_account_is_not_available`
+  ahora pasan. pytest pasó de `8 failed, 4 passed` a `6 failed, 6 passed`; las 6 que
+  fallan corresponden a los TODO 2 y 3.
+- Casos mínimos del examen comprobados con peticiones GraphQL:
+
+| Caso | Resultado |
+|---|---|
+| Empresa A consulta `account-a-bank` | Responde con los datos |
+| Empresa B consulta `account-b-private` | Responde con los datos |
+| Empresa A consulta `account-b-private` | `Cuenta no disponible`, `data: null` |
+| Empresa A crea un movimiento en `account-b-private` | `Cuenta no disponible`, no se crea ninguna fila |
+| Empresa A consulta `account-a-closed` | `Cuenta no disponible` |
+| Empresa A consulta una cuenta inexistente | `Cuenta no disponible` |
+| `sin-lectura-empresa-a` consulta `account-a-bank` | `Permiso insuficiente` |
+| Sin token o con un token inválido | `No autorizado` |
