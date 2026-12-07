@@ -296,3 +296,65 @@ empresa tiene su propio espacio de llaves y el aislamiento del TODO 1 se mantien
 
 - **Concurrencia:** 50 hilos llamando al mismo tiempo a `create_transaction` con la
   misma llave obtuvieron todos el mismo `id` y en el almacén quedó una sola fila.
+- En el dashboard, **Ejecutar doble envío** ahora muestra `"sameId": true` (por
+  ejemplo, `firstId: tx-101`, `secondId: tx-101`).
+
+### TODO 4 — Respuestas fuera de orden
+
+**Síntoma y causa.** Con la sesión de Ana: período 01–07 con 1.2 s de retraso,
+**Actualizar**, e inmediatamente período 04–07 sin retraso, **Actualizar**. Medido en el
+navegador antes de corregir:
+
+| Momento | Período mostrado | Saldo inicial |
+|---|---|---|
+| 0.5 s | 04–07 (correcto) | $1,400.00 |
+| 2.0 s | **01–07** (obsoleto) | $1,200.00 |
+
+En `loadSeries` (`dashboard/app.js`) cada respuesta se pintaba en cuanto llegaba. No se
+cancelaba la petición anterior ni se comprobaba que la respuesta fuera la de la petición
+más reciente, así que ganaba la que llegaba al final, no la que se pidió al final.
+
+**Solución: `AbortController` + número de secuencia.**
+
+- Cada llamada a `loadSeries` incrementa `seriesRequestId` y guarda ese valor en una
+  variable local `requestId`.
+- Antes de lanzar la petición nueva se llama a `abort()` sobre el `AbortController` de la
+  anterior, y la nueva petición recibe su propio `signal`.
+- Al llegar una respuesta, solo se pinta si `requestId === seriesRequestId`. En otro
+  caso se descarta sin tocar la pantalla.
+- En el `catch`, un `AbortError` o un error de una petición obsoleta se ignoran: no se
+  muestra como error ni se llama a `clearDashboard()`, que borraría el resultado nuevo.
+- `loadAccounts` (al cambiar de sesión) también invalida la serie pendiente, para que una
+  respuesta lenta de la sesión anterior no se pinte sobre la nueva.
+- Se conserva el argumento `delayMs`.
+
+**¿Qué pasa con la petición anterior?** El navegador la cancela: `fetch` termina con
+`AbortError` y en la pestaña Network aparece como cancelada. El servidor puede terminar
+de procesarla de todos modos (es una consulta de solo lectura, así que no tiene efectos),
+pero su respuesta ya no llega al código. Si por alguna razón una respuesta vieja
+alcanzara a resolverse antes de la cancelación, el número de secuencia impide que se
+pinte. Por eso se usan las dos técnicas juntas.
+
+**Alternativas descartadas.**
+
+- *Solo número de secuencia*: corrige lo que se pinta, pero la petición vieja sigue
+  ocupando la red y su error podía limpiar el dashboard si no se filtra.
+- *Solo `AbortController`*: en la práctica basta, pero la secuencia es una garantía
+  explícita y fácil de razonar: "solo pinta la última petición".
+- *Deshabilitar el botón **Actualizar** mientras hay una petición*: evita el caso, pero
+  obliga al usuario a esperar la consulta lenta aunque ya no le interese.
+- *Comparar las fechas de la respuesta con las del formulario*: falla si el usuario pide
+  dos veces el mismo período con distinta cuenta o sesión.
+
+**Evidencia (sin prueba automatizada; verificado en el navegador).**
+
+| Escenario | Resultado después de corregir |
+|---|---|
+| Caso del examen: lenta 01–07 y luego rápida 04–07 | A los 0.5 s y a los 2.0 s se mantiene 04–07 ($1,400.00) |
+| Rápida 04–07 y luego lenta 02–07 (la última es la lenta) | Se muestra 02–07 cuando llega la lenta, porque es la más reciente |
+| Serie lenta de Ana en curso y cambio a la sesión de Samuel | Se queda en `Permiso insuficiente` sin datos de Ana |
+| Botón **Ejecutar doble envío** | `sameId: true` y la serie se recarga |
+| Consola del navegador | Sin errores |
+
+Nota: si el navegador tenía abierta la versión anterior, hay que recargar sin caché
+(<kbd>Ctrl</kbd>+<kbd>F5</kbd>) para que cargue el `app.js` corregido.

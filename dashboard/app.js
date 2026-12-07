@@ -68,7 +68,13 @@ const CREATE_TRANSACTION = `
   }
 `;
 
-async function graphql(query, variables = {}) {
+// TODO EXAMEN 4 — estado de la petición de serie más reciente.
+// seriesRequestId identifica la última petición; seriesController permite
+// cancelar la anterior cuando se pide otra.
+let seriesRequestId = 0;
+let seriesController = null;
+
+async function graphql(query, variables = {}, { signal } = {}) {
   const response = await fetch("/graphql", {
     method: "POST",
     headers: {
@@ -76,6 +82,7 @@ async function graphql(query, variables = {}) {
       Authorization: `Bearer ${elements.token.value}`,
     },
     body: JSON.stringify({ query, variables }),
+    signal,
   });
   const payload = await response.json();
   if (!response.ok || payload.errors) {
@@ -96,7 +103,18 @@ function formatMoney(value) {
   }).format(Number(value));
 }
 
+function cancelPendingSeries() {
+  // Invalida cualquier respuesta en curso: aunque llegue después, su
+  // identificador ya no será el más reciente y no se pintará.
+  seriesRequestId += 1;
+  seriesController?.abort();
+  seriesController = null;
+}
+
 async function loadAccounts() {
+  // Al cambiar de sesión, una serie lenta de la sesión anterior no debe
+  // pintarse sobre la nueva sesión.
+  cancelPendingSeries();
   setStatus("Cargando cuentas…");
   elements.account.innerHTML = "";
   try {
@@ -125,24 +143,41 @@ async function loadSeries() {
   const requestedTo = elements.toDate.value;
   const delayMs = Number(elements.delay.value);
 
+  // TODO EXAMEN 4 — RESPUESTAS FUERA DE ORDEN
+  // Estrategia combinada:
+  //   1. AbortController cancela en el navegador la petición anterior.
+  //   2. Un número de secuencia garantiza que solo la petición más reciente
+  //      pinte el dashboard, aun si una respuesta vieja llega a resolverse.
+  cancelPendingSeries();
+  const requestId = seriesRequestId;
+  const controller = new AbortController();
+  seriesController = controller;
+
   setStatus(`Consultando ${requestedFrom} a ${requestedTo}…`);
   try {
-    const data = await graphql(SERIES_QUERY, {
-      accountId: requestedAccount,
-      fromDate: requestedFrom,
-      toDate: requestedTo,
-      delayMs,
-    });
+    const data = await graphql(
+      SERIES_QUERY,
+      {
+        accountId: requestedAccount,
+        fromDate: requestedFrom,
+        toDate: requestedTo,
+        delayMs,
+      },
+      { signal: controller.signal },
+    );
 
-    // TODO EXAMEN 4 — RESPUESTAS FUERA DE ORDEN
-    // Si una petición lenta termina después que otra más reciente, este código
-    // pinta datos obsoletos. Implementa una estrategia y explica en README.md
-    // por qué elegiste AbortController, un número de secuencia u otra opción.
+    // Una respuesta obsoleta se descarta sin tocar la pantalla.
+    if (requestId !== seriesRequestId) return;
     renderSeries(data.accountFinancialSeries);
     setStatus(`Actualizado: ${data.accountFinancialSeries.accountName}.`);
   } catch (error) {
+    // La cancelación no es un error y una petición vieja que falla tampoco
+    // debe limpiar el resultado de la petición más reciente.
+    if (error.name === "AbortError" || requestId !== seriesRequestId) return;
     setStatus(error.message, true);
     clearDashboard();
+  } finally {
+    if (seriesController === controller) seriesController = null;
   }
 }
 
