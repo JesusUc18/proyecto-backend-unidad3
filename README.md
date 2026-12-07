@@ -238,3 +238,61 @@ saldo del último día, así que siempre coincide con el último punto. Todo se 
   En todos los casos cada día aparece una vez, `net = ingresos − egresos`, cada saldo
   acumula su `net`, el último punto coincide con el cierre y todos los valores son
   `Decimal`.
+
+### TODO 3 — Idempotencia
+
+**Síntoma y causa.** Enviar dos veces la misma mutación con la misma llave creaba dos
+movimientos (`tx-100` y `tx-101`). Reutilizar la llave con otro importe también se
+aceptaba. `Store.create_transaction` (`app/store.py`) recibía `idempotency_key` pero
+nunca la consultaba: siempre generaba un identificador nuevo e insertaba la fila.
+
+**Solución.** Dentro del mismo bloque `with self._lock`:
+
+1. Se busca una transacción existente con la misma llave **en la misma empresa**.
+2. Si no existe, se crea normalmente.
+3. Si existe y coinciden cuenta, fecha, tipo e importe, se devuelve esa misma
+   transacción (mismo `id`) sin insertar otra fila.
+4. Si existe y cualquiera de esos datos es distinto, se lanza
+   `ValidationError("La llave de idempotencia ya se utilizó con otros datos")`,
+   importada desde `app.errors` para que GraphQL muestre el mensaje.
+
+Los datos se comparan ya normalizados: el servicio convierte el tipo a mayúsculas, el
+importe a `Decimal` y quita espacios de la llave antes de llegar al almacén. Como se
+comparan `Decimal`, `"25"`, `"25.0"` y `"25.00"` son el mismo importe.
+
+**Alcance de la llave: única por empresa.** La llave se identifica con el par
+(empresa de la cuenta, llave). Si fuera única en todo el almacén, la Empresa B recibiría
+"otros datos" al usar por casualidad una llave de la Empresa A: eso le revelaría que la
+llave existe en otra empresa y le impediría usarla. Con el alcance por empresa, cada
+empresa tiene su propio espacio de llaves y el aislamiento del TODO 1 se mantiene.
+
+**Alternativas descartadas.**
+
+- *Buscar la llave antes de tomar el lock y luego insertar*: dos peticiones simultáneas
+  podrían pasar ambas la búsqueda antes de que cualquiera inserte, y se crearían dos
+  filas. La comprobación y la inserción deben estar en la misma sección crítica.
+- *Comparar el importe como texto*: `"25"` y `"25.00"` se tomarían como operaciones
+  distintas y un reintento legítimo se rechazaría.
+- *Lanzar `ValueError`*: GraphQL lo reemplaza por "No fue posible completar la
+  operación" y el cliente no sabría la causa.
+- *Llave única global*: descartada por lo explicado arriba.
+
+**Evidencia.**
+
+- `test_repeating_the_same_key_returns_the_same_transaction` y
+  `test_reusing_a_key_with_different_data_is_rejected` pasan. pytest pasó de
+  `2 failed, 10 passed` a `12 passed, 3 skipped`.
+- Comprobaciones adicionales con peticiones GraphQL:
+
+| Caso | Resultado |
+|---|---|
+| Primer envío con la llave `k1` | Crea `tx-100` |
+| Repetir `k1` con los mismos datos | Devuelve `tx-100`, sigue habiendo 1 fila |
+| Repetir `k1` con importe `"25"` en vez de `"25.00"` | Devuelve `tx-100` |
+| Repetir `k1` con tipo `income` en minúsculas o la llave con espacios | Devuelve `tx-100` |
+| `k1` con otro importe, otra fecha, otro tipo u otra cuenta | `...ya se utilizó con otros datos`, sigue habiendo 1 fila |
+| Mismos datos con otra llave (`k2`) | Crea `tx-101` (movimiento legítimo distinto) |
+| Empresa B usa la llave `k1` en su propia cuenta | Crea `tx-102`; al repetirla devuelve `tx-102` |
+
+- **Concurrencia:** 50 hilos llamando al mismo tiempo a `create_transaction` con la
+  misma llave obtuvieron todos el mismo `id` y en el almacén quedó una sola fila.

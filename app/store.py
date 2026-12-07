@@ -5,6 +5,7 @@ from datetime import date
 from decimal import Decimal
 from threading import RLock
 
+from .errors import ValidationError
 from .models import Account, Session, Transaction, TransactionType
 
 
@@ -145,6 +146,29 @@ class Store:
             if transaction.account_id == account_id
         ]
 
+    def _company_of(self, account_id: str) -> str | None:
+        account = next(
+            (account for account in self.accounts if account.id == account_id),
+            None,
+        )
+        return account.company_id if account else None
+
+    def _find_by_idempotency_key(
+        self,
+        company_id: str | None,
+        idempotency_key: str,
+    ) -> Transaction | None:
+        """Busca la transacción creada con esa llave dentro de la misma empresa."""
+        return next(
+            (
+                transaction
+                for transaction in self.transactions
+                if transaction.idempotency_key == idempotency_key
+                and self._company_of(transaction.account_id) == company_id
+            ),
+            None,
+        )
+
     def create_transaction(
         self,
         *,
@@ -156,15 +180,27 @@ class Store:
     ) -> Transaction:
         with self._lock:
             # TODO EXAMEN 3 — IDEMPOTENCIA
-            # Este método ignora la llave y siempre inserta otra transacción.
-            # Debe:
-            #   1. devolver la transacción existente si llave y datos coinciden;
-            #   2. rechazar la llave si ya se usó con datos diferentes;
-            #   3. comprobar y crear dentro de esta misma sección crítica.
-            # Los datos que identifican la operación son cuenta, fecha, tipo e
-            # importe normalizado. Lanza ValidationError importada desde
-            # app.errors: un ValueError no llega al cliente. El mensaje debe
-            # contener la frase "otros datos".
+            # La llave es única por empresa: (empresa de la cuenta, llave).
+            # Así una empresa no puede descubrir ni bloquear llaves de otra.
+            # La búsqueda y la inserción ocurren dentro del mismo lock, por lo
+            # que dos peticiones simultáneas con la misma llave no pueden crear
+            # dos filas.
+            company_id = self._company_of(account_id)
+            existing = self._find_by_idempotency_key(company_id, idempotency_key)
+            if existing is not None:
+                same_operation = (
+                    existing.account_id == account_id
+                    and existing.transaction_date == transaction_date
+                    and existing.transaction_type == transaction_type
+                    # Comparación de Decimal: 25, 25.0 y 25.00 son el mismo importe.
+                    and existing.amount == amount
+                )
+                if not same_operation:
+                    raise ValidationError(
+                        "La llave de idempotencia ya se utilizó con otros datos"
+                    )
+                return replace(existing)
+
             transaction = Transaction(
                 id=f"tx-{self._next_transaction}",
                 account_id=account_id,
