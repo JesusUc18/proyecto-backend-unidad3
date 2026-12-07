@@ -180,3 +180,61 @@ función, así que la regla protege lecturas y escrituras desde un solo lugar.
 | Empresa A consulta una cuenta inexistente | `Cuenta no disponible` |
 | `sin-lectura-empresa-a` consulta `account-a-bank` | `Permiso insuficiente` |
 | Sin token o con un token inválido | `No autorizado` |
+
+### TODO 2 — Serie financiera correcta
+
+**Síntoma y causa.** Banco del 1 al 7 de noviembre devolvía saldo inicial 1000.00,
+cierre 11249.00 y solo 4 días. En `build_financial_series` (`app/services.py`) había
+tres defectos:
+
+1. El saldo inicial era solo el saldo base: los movimientos activos anteriores a
+   `fromDate` se descartaban en lugar de sumarse al saldo inicial.
+2. No se revisaba `is_active`, así que el movimiento inactivo de 9,999.00 entraba en
+   el cálculo.
+3. La serie recorría `sorted(by_day)`, es decir, solo los días que tenían movimientos.
+
+**Solución.** Un solo recorrido de los movimientos de la cuenta, que clasifica cada uno
+según su fecha:
+
+- **inactivo:** se ignora;
+- **anterior a `fromDate`:** se suma (ingreso) o se resta (egreso) al saldo inicial;
+- **entre `fromDate` y `toDate`, incluidos:** se acumula en el ingreso o egreso de su día;
+- **posterior a `toDate`:** no participa.
+
+Después se recorre cada día desde `fromDate` hasta `toDate`, sumando
+`timedelta(days=1)`. Un día sin movimientos tiene ingresos y egresos en `Decimal("0.00")`.
+En cada día, `net = ingresos − egresos` y el saldo acumula ese `net`. El cierre es el
+saldo del último día, así que siempre coincide con el último punto. Todo se calcula con
+`Decimal` a partir de los datos, sin importes escritos en el código.
+
+**Alternativas descartadas.**
+
+- *Agregar los días faltantes al final y ordenar*: funciona, pero obliga a recalcular el
+  saldo después. Recorrer el calendario día por día genera cada fecha una sola vez y en
+  orden, y el saldo se acumula en el mismo recorrido.
+- *Recorrer los días con `by_day[fecha]`*: como `by_day` es un `defaultdict`, leer un día
+  vacío lo insertaría en el diccionario. Se usa `by_day.get(fecha)` para que la lectura
+  no modifique los datos.
+- *Convertir a `float`*: introduce errores de redondeo (por ejemplo, `0.1 + 0.2` da
+  `0.30000000000000004`), inaceptables en importes. Todo se queda en `Decimal`.
+
+**Evidencia.**
+
+- Las cuatro pruebas visibles de la serie pasan (`test_series_preserves_financial_invariants`,
+  `test_partial_period_uses_prior_active_transactions`,
+  `test_cash_account_can_close_negative`, `test_savings_account_returns_zero_days`).
+  pytest pasó de `6 failed, 6 passed` a `2 failed, 10 passed`; las 2 que fallan son del
+  TODO 3.
+- Banco del 1 al 7 de noviembre: saldo inicial **1200.00** (1000 base + 200 del 31 de
+  octubre), saldo final **1450.00**, 7 días.
+- Para no depender solo de los datos visibles, comprobé las invariantes con datos
+  adicionales agregados al almacén en memoria:
+  - un período de un solo día (`fromDate == toDate`);
+  - un período que termina antes de un movimiento (Banco del 1 al 3: cierre 1400.00,
+    sin los 50 del día 4);
+  - un período que cruza de mes y de año (30 de diciembre al 3 de enero), con dos
+    movimientos el mismo día, un movimiento inactivo y uno posterior a `toDate`.
+
+  En todos los casos cada día aparece una vez, `net = ingresos − egresos`, cada saldo
+  acumula su `net`, el último punto coincide con el cierre y todos los valores son
+  `Decimal`.
